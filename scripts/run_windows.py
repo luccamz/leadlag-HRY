@@ -1,0 +1,91 @@
+"""Per-window lead-lag features for one study period: BTCUSDT spot (X) against the USD-M perpetual (Y),
+1 h windows. theta > 0 means that spot leads.
+
+For each window: the shifted Hayashi-Yoshida contrast on the real-data lag grid (theta_hat, peak, U(0)),
+the peak p-value from circular shifts, theta_hat under the other tie rules, HY correlation, realised
+variances, Poisson diagnostics of both clocks, previous-tick realised correlation across h (Epps curve)
+and Granger tests across h.
+
+Usage: uv run python scripts/run_windows.py 2026-11 [--no-pvalue]
+Writes results/windows_<period>.parquet.
+"""
+
+import argparse
+import time
+
+from _mc import RESULTS  # sets thread variables before numpy loads
+
+import numpy as np
+import pandas as pd
+
+from leadlag.calibrate import clock_correlation, poisson_diagnostics
+from leadlag.data import collapse, load_day, period_days, window
+from leadlag.estimators import argmax_lag, contrast_hy, hayashi_yoshida, realised_corr
+from leadlag.granger import granger_both, returns_on_grid
+from leadlag.grids import lag_grid
+from leadlag.significance import peak_pvalue
+
+LAGS = lag_grid([(0.2, 1e-3), (2.0, 1e-2), (10.0, 0.1)])
+EPPS_H = [0.001, 0.01, 0.1, 1.0, 10.0, 60.0]
+GRANGER_H = [0.01, 0.1, 1.0, 10.0]
+P_GRANGER = 5
+W = 3600.0
+
+
+def features(tX, X, tY, Y, pvalue: bool) -> dict:
+    U = contrast_hy(tX, X, tY, Y, LAGS)
+    rvX, rvY = np.sum(np.diff(X) ** 2), np.sum(np.diff(Y) ** 2)
+    norm = np.sqrt(rvX * rvY)
+    i0 = int(np.argmin(np.abs(LAGS)))
+    f = {"theta_hat": argmax_lag(LAGS, U), "peak": float(np.max(np.abs(U)) / norm),
+         "u0": float(U[i0] / norm), "rho_hy": float(hayashi_yoshida(tX, X, tY, Y) / norm),
+         "rv_spot": float(rvX), "rv_perp": float(rvY), "zero_ret_spot": float(np.mean(np.diff(X) == 0)),
+         "zero_ret_perp": float(np.mean(np.diff(Y) == 0))}
+    if pvalue:
+        f["pvalue"] = float(peak_pvalue(tX, X, tY, Y, LAGS, 0.0, W, min_shift=60.0)[0])
+    for name, t in (("spot", tX), ("perp", tY)):
+        for k, v in poisson_diagnostics(t, W).items():
+            f[f"{k}_{name}"] = v
+    f["clock_corr"] = clock_correlation(tX, tY, W)
+    for h in EPPS_H:
+        f[f"epps_{h:g}"] = float(realised_corr(tX, X, tY, Y, h))
+    for h in GRANGER_H:
+        rX, rY = returns_on_grid(tX, X, h, 0.0, W), returns_on_grid(tY, Y, h, 0.0, W)
+        g = granger_both(rX, rY, P_GRANGER)
+        f[f"granger_xy_wald_{h:g}"], f[f"granger_xy_p_{h:g}"] = g["X->Y"]["wald"], g["X->Y"]["pvalue"]
+        f[f"granger_yx_wald_{h:g}"], f[f"granger_yx_p_{h:g}"] = g["Y->X"]["wald"], g["Y->X"]["pvalue"]
+    return f
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("period")
+    ap.add_argument("--no-pvalue", action="store_true")
+    args = ap.parse_args()
+    rows, t_start = [], time.time()
+    for day in period_days(args.period):
+        raw = {a: load_day(a, day) for a in ("spot", "perp")}
+        obs = {(a, r): collapse(raw[a], r) for a in raw for r in ("last", "first", "vwap")}
+        us0 = int(pd.Timestamp(day, tz="UTC").value // 1000)
+        for hour in range(24):
+            t0, t1 = us0 + hour * 3_600_000_000, us0 + (hour + 1) * 3_600_000_000
+            tX, X = window(obs["spot", "last"], t0, t1)
+            tY, Y = window(obs["perp", "last"], t0, t1)
+            row = {"period": args.period, "start": pd.Timestamp(t0, unit="us", tz="UTC"), "hour": hour}
+            for a in raw:
+                m = (raw[a]["time_us"] >= t0) & (raw[a]["time_us"] < t1)
+                row[f"fills_{a}"] = int(m.sum())
+                row[f"merged_{a}"] = 1.0 - len(window(obs[a, "last"], t0, t1)[0]) / max(int(m.sum()), 1)
+            row.update(features(tX, X, tY, Y, not args.no_pvalue))
+            for r in ("first", "vwap"):
+                row[f"theta_hat_{r}"] = argmax_lag(LAGS, contrast_hy(*window(obs["spot", r], t0, t1),
+                                                                     *window(obs["perp", r], t0, t1), LAGS))
+            rows.append(row)
+        print(day, f"theta_hat median {np.median([r['theta_hat'] for r in rows[-24:]]) * 1e3:.1f} ms",
+              f"{time.time() - t_start:.0f} s", flush=True)
+    RESULTS.mkdir(exist_ok=True)
+    pd.DataFrame(rows).to_parquet(RESULTS / f"windows_{args.period}.parquet")
+
+
+if __name__ == "__main__":
+    main()
