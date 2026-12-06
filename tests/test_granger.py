@@ -1,7 +1,7 @@
 import numpy as np
+import pytest
 
-from leadlag.granger import (cross_correlogram, granger_both, granger_wald, returns_on_grid,
-                             wald_lag1_theory)
+from leadlag.granger import cross_correlogram, granger_both, granger_wald, returns_on_grid, wald_lag1_theory
 from leadlag.sim import ModelParams, regular, simulate_pair
 
 T, H, THETA, RHO = 2000.0, 1.0, 0.4, 0.6
@@ -12,10 +12,24 @@ def _returns(theta, seed):
     return returns_on_grid(tX, X, H, 0.0, T), returns_on_grid(tY, Y, H, 0.0, T)
 
 
-def test_wald_matches_theory_without_own_lags():
+@pytest.mark.parametrize("contemporaneous", [False, True])
+def test_wald_matches_theory_without_own_lags(contemporaneous):
     # Mean of a non-central chi2(1) is 1 + lambda; the formula approximates lambda.
-    w = [granger_wald(rY, rX, p=1, own_lags=False)["wald"] for rX, rY in (_returns(THETA, s) for s in range(150))]
-    assert abs((np.mean(w) - 1) / wald_lag1_theory(T, H, RHO, THETA) - 1) < 0.08
+    w = [granger_wald(rY, rX, p=1, contemporaneous=contemporaneous, own_lags=False)["wald"]
+         for rX, rY in (_returns(THETA, s) for s in range(150))]
+    lam = wald_lag1_theory(T, H, RHO, THETA, contemporaneous)
+    assert abs((np.mean(w) - 1) / lam - 1) < 0.08
+
+
+def test_wald_is_chi_square_with_p_degrees():
+    # Under no link, W ~ chi2(p): mean p.
+    w = [granger_wald(*_returns_null(s), p=5)["wald"] for s in range(200)]
+    assert abs(np.mean(w) - 5) < 0.6
+
+
+def _returns_null(seed):
+    (tX, X), (tY, Y) = simulate_pair(ModelParams(1.0, 1.0, 0.0, THETA, T), regular(20_000), seed=seed)
+    return returns_on_grid(tY, Y, H, 0.0, T), returns_on_grid(tX, X, H, 0.0, T)
 
 
 def test_reverse_direction_has_nominal_size():
