@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
 
-from leadlag.estimators import (argmax_lag, contrast_hy, contrast_hy_bruteforce, contrast_sync,
-                                hayashi_yoshida, interpolate_lag, previous_tick, realised_cov,
+from leadlag.estimators import (argmax_lag, contrast_hy, contrast_hy_bruteforce, contrast_sync, expected_contrast_hy,
+                                hayashi_yoshida, interpolate_lag, pre_average, previous_tick, realised_cov,
                                 realised_corr, realised_var)
 from leadlag.grids import lag_grid, sampling_grid, uniform_lag_grid
-from leadlag.sim import ModelParams, daily_vol_to_sigma, poisson, regular, simulate_pair
+from leadlag.sim import ModelParams, daily_vol_to_sigma, given, poisson, poisson_times, regular, simulate_pair
 
 T_REF = 23_400.0
 SIG_REF = daily_vol_to_sigma(0.01, T_REF)
@@ -132,3 +132,41 @@ def test_interpolated_estimator_off_grid(theta, rho):
 def test_argmax_tie_midpoint():
     assert argmax_lag([0, 1, 2, 3, 4], [0.1, 0.5, 0.5, 0.5, 0.2]) == 2.0
     assert argmax_lag([0, 1, 2], [-3.0, 1.0, 2.0]) == 0.0
+
+
+def test_pre_average():
+    t = np.arange(10.0)
+    tb, Pb = pre_average(t, t * 2, 3)
+    assert np.allclose(tb, [1, 4, 7]) and np.allclose(Pb, [2, 8, 14])
+    rng = np.random.default_rng(0)
+    e = rng.standard_normal(300_000)
+    assert abs(pre_average(np.arange(e.size), e, 10)[1].var() / 0.1 - 1) < 0.02
+
+
+def test_pre_averaged_contrast_keeps_the_lag():
+    p = ModelParams(SIG_REF, SIG_REF, 0.6, 2.0, T_REF)
+    lags = uniform_lag_grid(10.0, 0.1)
+    est = []
+    for s in range(10):
+        (tX, X), (tY, Y) = simulate_pair(p, poisson(1.0, 0.5), seed=s)
+        est.append(argmax_lag(lags, contrast_hy(*pre_average(tX, X, 4), *pre_average(tY, Y, 4), lags)))
+    assert abs(np.median(est) - 2.0) < 0.5
+
+
+def test_expected_contrast_regular_is_hat():
+    t = np.arange(101.0)
+    lags = np.array([-1.0, 0.0, 1.0, 2.0, 2.4, 3.0, 4.0])
+    e = expected_contrast_hy(t, t, 2.4, lags)
+    # Integer vartheta = k: T (1 - |k - theta|)_+. vartheta = theta: each I meets the two J's that cover it,
+    # so the full length T. Edge effects are of order |theta|.
+    assert np.allclose(e, 100 * np.array([0, 0, 0, 0.6, 1.0, 0.4, 0]), atol=3)
+
+
+def test_expected_contrast_matches_monte_carlo_on_fixed_times():
+    rng = np.random.default_rng(5)
+    tX, tY = poisson_times(300.0, 2.0, rng), poisson_times(300.0, 1.0, rng)
+    lags = np.array([-1.0, 0.5, 1.0, 1.5, 3.0])
+    p = ModelParams(1.0, 1.0, 0.8, 1.0, 300.0)
+    mc = np.mean([contrast_hy(*sum(simulate_pair(p, given(tX, tY), seed=s), ()), lags) for s in range(3000)], axis=0)
+    sd = np.std([contrast_hy(*sum(simulate_pair(p, given(tX, tY), seed=s), ()), lags) for s in range(300)], axis=0)
+    assert np.all(np.abs(mc - 0.8 * expected_contrast_hy(tX, tY, 1.0, lags)) < 4 * sd / np.sqrt(3000) + 1e-9)

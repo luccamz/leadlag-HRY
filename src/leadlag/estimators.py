@@ -5,6 +5,7 @@ All functions take observation times and prices as arrays, (t_X, X) and (t_Y, Y)
 times, and return numbers. Simulated and real data go through the same functions.
 """
 
+import numba
 import numpy as np
 
 from .grids import sampling_grid
@@ -78,9 +79,64 @@ def contrast_hy(t_X, X, t_Y, Y, lags) -> np.ndarray:
     U_n(vartheta) = sum_{I, J} X(I) Y(J) 1{I and (J - vartheta) overlap}: the Y clock is moved back
     by vartheta. Its mean is maximal at vartheta = theta.
     """
-    t_Y = np.asarray(t_Y, float)
-    return np.array([hayashi_yoshida(t_X, X, t_Y - lag, Y) for lag in lags])
+    as_f = lambda a: np.ascontiguousarray(a, dtype=float)
+    return _contrast_hy(as_f(t_X), as_f(X), as_f(t_Y), as_f(Y), as_f(lags))
 
+
+@numba.njit(cache=True)
+def _hy_shifted(t_X, X, t_Y, Y, lag):
+    # Same sum as `hayashi_yoshida` with t_Y - lag; the searchsorted indices a, b only increase with
+    # the X interval, so one merge pass over both clocks finds them.
+    m = t_Y.size - 1
+    a = b = 0
+    total = 0.0
+    for i in range(t_X.size - 1):
+        while a <= m and t_Y[a] - lag <= t_X[i]:
+            a += 1
+        while b <= m and t_Y[b] - lag < t_X[i + 1]:
+            b += 1
+        lo, hi = max(a, 1), min(b, m)
+        if lo <= hi:
+            total += (X[i + 1] - X[i]) * (Y[hi] - Y[lo - 1])
+    return total
+
+
+@numba.njit(parallel=True, cache=True)
+def _contrast_hy(t_X, X, t_Y, Y, lags):
+    out = np.empty(lags.size)
+    for k in numba.prange(lags.size):
+        out[k] = _hy_shifted(t_X, X, t_Y, Y, lags[k])
+    return out
+
+
+
+def expected_contrast_hy(t_X, t_Y, theta: float, lags) -> np.ndarray:
+    """E[U_n(vartheta)] / (rho sigma1 sigma2) given the observation times, in model (1) with lag theta
+    (Hoffmann et al. 2013): sum over pairs (I, J) with I and J - vartheta overlapping of |I and (J - theta)|.
+    """
+    as_f = lambda a: np.ascontiguousarray(a, dtype=float)
+    return _expected_contrast_hy(as_f(t_X), as_f(t_Y), float(theta), as_f(lags))
+
+
+@numba.njit(parallel=True, cache=True)
+def _expected_contrast_hy(t_X, t_Y, theta, lags):
+    m = t_Y.size - 1
+    out = np.zeros(lags.size)
+    for k in numba.prange(lags.size):
+        lag = lags[k]
+        a = b = 0
+        total = 0.0
+        for i in range(t_X.size - 1):
+            while a <= m and t_Y[a] - lag <= t_X[i]:
+                a += 1
+            while b <= m and t_Y[b] - lag < t_X[i + 1]:
+                b += 1
+            for j in range(max(a, 1), min(b, m) + 1):
+                ov = min(t_X[i + 1], t_Y[j] - theta) - max(t_X[i], t_Y[j - 1] - theta)
+                if ov > 0:
+                    total += ov
+        out[k] = total
+    return out
 
 def contrast_hy_bruteforce(t_X, X, t_Y, Y, lag) -> float:
     """Double sum over all pairs (I, J); quadratic cost, used to check `contrast_hy`."""
@@ -146,3 +202,20 @@ def interpolate_lag(lags, U) -> float:
     if right >= U.size:
         return float(lags[k])
     return float(lags[left] + (lags[right] - lags[left]) * U[right] / (U[left] + U[right]))
+
+
+# ---------------------------------------------------------------------------------------------
+# Pre-averaging
+# ---------------------------------------------------------------------------------------------
+
+def pre_average(t, P, k: int):
+    """Averages of k consecutive observations over non-overlapping blocks, stamped at the mean time of each block.
+
+    Simplest pre-averaging (uniform weights): i.i.d. noise variance is divided by k, at the cost of a
+    time resolution of k observations. The block average estimates the price near the block's mean
+    time, so stamping there avoids a lag bias between assets with different intensities.
+    A last incomplete block is dropped.
+    """
+    t, P = np.asarray(t, float), np.asarray(P, float)
+    m = (P.size // k) * k
+    return t[:m].reshape(-1, k).mean(axis=1), P[:m].reshape(-1, k).mean(axis=1)
