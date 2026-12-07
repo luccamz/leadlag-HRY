@@ -28,9 +28,10 @@ parquet file per symbol-day to `data/raw/binance/<market>/<symbol>/`. Repeat for
   significance (`significance`), data loading (`data`), Poisson diagnostics (`calibrate`).
 - `scripts/`: data download, Monte Carlo runs (`run_E3.py`, `run_E4.py`, `run_E6.py`), per-window features of
   a period (`run_windows.py <period>`), model (1) on each period's real timestamps (`run_E6_clock.py`), 60 s
-  realised variance per window (`run_rv60.py`).
-- `notebooks/`: `01_theory_checks`, `02_simulation`, `03_real_data`, `04_regimes`. Each writes `figures/*.pdf`
-  and `results/*.json`; 02–04 read the script outputs in `results/`.
+  realised variance per window (`run_rv60.py`), previous-tick correlograms and Granger tests with a θ = 0 placebo
+  (`run_prevtick.py`).
+- `notebooks/`: `01_theory_checks`, `02_simulation`, `03_real_data`, `04_regimes`, `05_previous_tick`. Each writes
+  `figures/*.pdf` and `results/*.json`; 02–05 read the script outputs in `results/`.
 - `tests/`: `uv run pytest`.
 
 ## Reproduce
@@ -38,7 +39,7 @@ parquet file per symbol-day to `data/raw/binance/<market>/<symbol>/`. Repeat for
 ```
 uv run python scripts/run_E3.py; uv run python scripts/run_E4.py; uv run python scripts/run_E6.py
 for p in 2026-11 2019-11 2020-03 2021-05 2022-07 2022-11 2023-03 2023-11; do uv run python scripts/run_windows.py $p; done
-uv run python scripts/run_E6_clock.py; uv run python scripts/run_rv60.py
+uv run python scripts/run_E6_clock.py; uv run python scripts/run_rv60.py; uv run python scripts/run_prevtick.py
 for nb in notebooks/0*.ipynb; do uv run jupyter nbconvert --to notebook --execute --inplace $nb; done
 ```
 
