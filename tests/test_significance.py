@@ -51,3 +51,9 @@ def test_lag_nonzero_bootstrap():
     p0 = lag_nonzero_bootstrap(*_pair(0.6, 0.0, 3, T=1500.0), lags, n_sim=40, seed=0)[0]
     p1 = lag_nonzero_bootstrap(*_pair(0.6, 1.5, 3, T=1500.0), lags, n_sim=40, seed=0)[0]
     assert p0 > 0.05 and p1 < 0.05
+
+
+def test_lag_nonzero_windows_degenerate_groups():
+    assert np.isnan(lag_nonzero_windows(np.full(5, -0.01))["t"])
+    assert np.isnan(lag_nonzero_windows(np.full(30, -0.01))["t"])
+    assert lag_nonzero_windows(np.full(30, -0.01))["pvalue_sign"] < 1e-6

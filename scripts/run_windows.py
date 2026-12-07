@@ -6,8 +6,9 @@ the peak p-value from circular shifts, theta_hat under the other tie rules, HY c
 variances, Poisson diagnostics of both clocks, previous-tick realised correlation across h (Epps curve)
 and Granger tests across h.
 
-Usage: uv run python scripts/run_windows.py 2026-11 [--no-pvalue]
-Writes results/windows_<period>.parquet.
+Usage: uv run python scripts/run_windows.py 2026-11 [--no-pvalue] [--force]
+Each finished day is saved to results/windows_<period>/<day>.parquet and skipped on a rerun; the days are
+then joined into results/windows_<period>.parquet.
 """
 
 import argparse
@@ -30,6 +31,7 @@ EPPS_H = [0.001, 0.01, 0.1, 1.0, 10.0, 60.0]
 GRANGER_H = [0.01, 0.1, 1.0, 10.0]
 P_GRANGER = 5
 W = 3600.0
+MIN_OBS = 100                          # windows with fewer observations per asset are skipped (outages)
 
 
 def features(tX, X, tY, Y, pvalue: bool) -> dict:
@@ -61,16 +63,26 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("period")
     ap.add_argument("--no-pvalue", action="store_true")
+    ap.add_argument("--force", action="store_true", help="recompute days already saved")
     args = ap.parse_args()
-    rows, t_start = [], time.time()
+    parts = RESULTS / f"windows_{args.period}{'_nopvalue' if args.no_pvalue else ''}"
+    parts.mkdir(parents=True, exist_ok=True)
+    t_start = time.time()
     for day in period_days(args.period):
+        part = parts / f"{day.isoformat()}.parquet"
+        if part.exists() and not args.force:
+            continue
         raw = {a: load_day(a, day) for a in ("spot", "perp")}
         obs = {(a, r): collapse(raw[a], r) for a in raw for r in ("last", "first", "vwap")}
         us0 = int(pd.Timestamp(day, tz="UTC").value // 1000)
+        rows = []
         for hour in range(24):
             t0, t1 = us0 + hour * 3_600_000_000, us0 + (hour + 1) * 3_600_000_000
             tX, X = window(obs["spot", "last"], t0, t1)
             tY, Y = window(obs["perp", "last"], t0, t1)
+            if min(tX.size, tY.size) < MIN_OBS:
+                print(day, hour, "skipped:", tX.size, tY.size, "observations", flush=True)
+                continue
             row = {"period": args.period, "start": pd.Timestamp(t0, unit="us", tz="UTC"), "hour": hour}
             for a in raw:
                 m = (raw[a]["time_us"] >= t0) & (raw[a]["time_us"] < t1)
@@ -81,11 +93,11 @@ def main():
                 row[f"theta_hat_{r}"] = argmax_lag(LAGS, contrast_hy(*window(obs["spot", r], t0, t1),
                                                                      *window(obs["perp", r], t0, t1), LAGS))
             rows.append(row)
-        print(day, f"theta_hat median {np.median([r['theta_hat'] for r in rows[-24:]]) * 1e3:.1f} ms",
+        pd.DataFrame(rows).to_parquet(part)
+        print(day, f"theta_hat median {np.median([r['theta_hat'] for r in rows]) * 1e3:.1f} ms",
               f"{time.time() - t_start:.0f} s", flush=True)
-    RESULTS.mkdir(exist_ok=True)
-    pd.DataFrame(rows).to_parquet(RESULTS / f"windows_{args.period}.parquet")
-
+    files = sorted(parts.glob("*.parquet"))
+    pd.concat([pd.read_parquet(f) for f in files], ignore_index=True).to_parquet(RESULTS / f"windows_{args.period}.parquet")
 
 if __name__ == "__main__":
     main()

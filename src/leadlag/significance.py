@@ -49,16 +49,20 @@ def lag_nonzero_windows(theta_hats, hac_lags: int | None = None):
     """Test of mean(theta_hat) = 0 across windows.
 
     HAC (Newey-West) t-test of the mean, robust to autocorrelation between neighbouring windows, and a
-    two-sided sign test (robust to the rounding of theta_hat to the timestamp resolution).
+    two-sided sign test (robust to the rounding of theta_hat to the timestamp resolution; it assumes
+    independent windows). The t-test is NaN for fewer than 10 windows or a (near-)constant series.
     """
     x = np.asarray(theta_hats, float)
     n = x.size
     L = int(np.floor(4 * (n / 100) ** (2 / 9))) if hac_lags is None else hac_lags
-    fit = sm.OLS(x, np.ones(n)).fit(cov_type="HAC", cov_kwds={"maxlags": L})
+    se, t, pt = np.nan, np.nan, np.nan
+    if n >= 10 and x.std() > 1e-12:
+        fit = sm.OLS(x, np.ones(n)).fit(cov_type="HAC", cov_kwds={"maxlags": L})
+        se, t, pt = float(fit.bse[0]), float(fit.tvalues[0]), float(fit.pvalues[0])
     nz = x[x != 0]
     sign_p = stats.binomtest(int(np.sum(nz > 0)), nz.size, 0.5).pvalue if nz.size else 1.0
-    return {"mean": float(x.mean()), "se_hac": float(fit.bse[0]), "t": float(fit.tvalues[0]),
-            "pvalue_t": float(fit.pvalues[0]), "pvalue_sign": float(sign_p), "n": n, "hac_lags": L}
+    return {"mean": float(x.mean()) if n else np.nan, "se_hac": se, "t": t, "pvalue_t": pt,
+            "pvalue_sign": float(sign_p), "n": n, "hac_lags": L}
 
 
 def lag_nonzero_bootstrap(t_X, X, t_Y, Y, lags, n_sim: int = 200, seed=0):

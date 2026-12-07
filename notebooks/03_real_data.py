@@ -2,7 +2,7 @@
 # # 03 — Real data: BTCUSDT spot (X) against the USD-M perpetual (Y)
 #
 # Main sample: 16–30 Nov 2026, 1 h windows (360 windows), Binance trades from data.binance.vision.
-# One observation per timestamp (last fill in trade-id order); log prices. $\theta > 0$ means that spot leads.
+# One observation per timestamp (last fill in trade-id order); log prices. $\theta > 0$: spot leads.
 # Per-window features come from `scripts/run_windows.py` (`results/windows_2026-11.parquet`).
 #
 # 1. Data description and Poisson diagnostics (Task 7).
@@ -64,7 +64,7 @@ table.round(4)
 # %% [markdown]
 # ## 2. Lead-lag estimation per window (Task 8)
 # Shifted Hayashi–Yoshida contrast on the lag grid: 1 ms steps up to 200 ms, 10 ms up to 2 s, 100 ms up to 10 s.
-# Example window (the median-activity hour of 30 Nov), then $\hat\theta$ for every window.
+# Example window (30 Nov, 14:00 UTC, the busiest hour of that day), then $\hat\theta$ for every window.
 
 # %%
 obs = {a: collapse(raw[a]) for a in raw}
@@ -118,7 +118,8 @@ out["epps"]
 # ## 3. Significance and robustness
 # Peak p-value (circular shifts of the perpetual clock by multiples of 1 min; null: no link). Test of a
 # non-zero lag across windows: HAC t-test and sign test. In single windows: model bootstrap with $\theta = 0$ on
-# the real timestamps (three windows). Tie rules: last fill (main), first fill, VWAP.
+# the real timestamps (three windows; the simulated null has no tick discreteness or zero returns). Tie rules:
+# last fill (main), first fill, VWAP.
 
 # %%
 out["pvalue"] = {"share_below_0.05": float(np.mean(df["pvalue"] <= 0.05)), "min_attainable": 1 / 60,
@@ -150,8 +151,8 @@ boot
 # Calibration at the 60 s scale: $\hat\sigma$ from previous-tick realised variance, $\hat\rho$ from previous-tick
 # realised correlation; $\hat\theta$ from the contrast. Model (1) is then simulated on the real timestamps
 # (20 paths): what asynchronicity alone does at fine scales. Panels: contrast (with its conditional expectation
-# given the timestamps), Epps curve, signature plot $RV_h / RV_{60\,s}$. Shapes are compared: the real contrast
-# is computed on tick returns, whose variance is much smaller than the 60 s calibration implies.
+# given the timestamps), Epps curve, signature plot $RV_h / RV_{60\,s}$. The contrast panel compares shapes
+# (each curve divided by its maximum).
 
 # %%
 th_ex = argmax_lag(LAGS, U)

@@ -2,7 +2,7 @@
 # # 01 — Theory checks
 #
 # Closed-form predictions of the lead-lag model against simulation:
-# 1. hat shape of the synchronous contrast and plateau of the asynchronous (shifted Hayashi-Yoshida) contrast;
+# 1. shape of the synchronous and of the shifted Hayashi–Yoshida contrast;
 # 2. Wald statistic of the Granger test for the lag-1 coefficient against its approximation;
 # 3. size of the lags-only Granger test in both directions;
 # 4. peak p-value by circular shift under the null of no link.
