@@ -80,11 +80,20 @@ def contrast_hy(t_X, X, t_Y, Y, lags) -> np.ndarray:
     by vartheta. Its mean is maximal at vartheta = theta.
     """
     as_f = lambda a: np.ascontiguousarray(a, dtype=float)
-    return _contrast_hy(as_f(t_X), as_f(X), as_f(t_Y), as_f(Y), as_f(lags))
+    return _contrast_hy(as_f(t_X), as_f(X), as_f(t_Y), as_f(Y), as_f(lags), np.ones(len(t_X) - 1, np.bool_))
+
+
+def contrast_hy_split(t_X, X, t_Y, Y, lags, keep) -> np.ndarray:
+    """U_n(vartheta) restricted to the X intervals I_i with keep[i] True (one flag per X interval).
+
+    The parts for keep and ~keep add up to contrast_hy.
+    """
+    as_f = lambda a: np.ascontiguousarray(a, dtype=float)
+    return _contrast_hy(as_f(t_X), as_f(X), as_f(t_Y), as_f(Y), as_f(lags), np.ascontiguousarray(keep, np.bool_))
 
 
 @numba.njit(cache=True)
-def _hy_shifted(t_X, X, t_Y, Y, lag):
+def _hy_shifted(t_X, X, t_Y, Y, lag, keep):
     # Same sum as `hayashi_yoshida` with t_Y - lag; the searchsorted indices a, b only increase with
     # the X interval, so one merge pass over both clocks finds them.
     m = t_Y.size - 1
@@ -96,16 +105,16 @@ def _hy_shifted(t_X, X, t_Y, Y, lag):
         while b <= m and t_Y[b] - lag < t_X[i + 1]:
             b += 1
         lo, hi = max(a, 1), min(b, m)
-        if lo <= hi:
+        if lo <= hi and keep[i]:
             total += (X[i + 1] - X[i]) * (Y[hi] - Y[lo - 1])
     return total
 
 
 @numba.njit(parallel=True, cache=True)
-def _contrast_hy(t_X, X, t_Y, Y, lags):
+def _contrast_hy(t_X, X, t_Y, Y, lags, keep):
     out = np.empty(lags.size)
     for k in numba.prange(lags.size):
-        out[k] = _hy_shifted(t_X, X, t_Y, Y, lags[k])
+        out[k] = _hy_shifted(t_X, X, t_Y, Y, lags[k], keep)
     return out
 
 
