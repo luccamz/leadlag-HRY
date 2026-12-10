@@ -8,15 +8,13 @@ window's real timestamps (sigma and rho from previous-tick returns at 60 s, rho 
 Writes results/bursts.parquet.
 """
 
-import time
-
-from _mc import RESULTS, seed  # sets thread variables before numpy loads
+from _mc import RESULTS, pmap, seed  # sets thread variables before numpy loads
 
 import numpy as np
 import pandas as pd
 
 from leadlag.bursts import bin_counts, ends_in, run_lengths, top_bins
-from leadlag.data import day_windows, period_days
+from leadlag.data import TICK, day_windows, period_days
 from leadlag.estimators import argmax_lag, contrast_hy, contrast_hy_split, realised_corr, realised_var
 from leadlag.sim import ModelParams, given, simulate_pair
 
@@ -27,14 +25,14 @@ QS = [0.01, 0.02, 0.05]
 
 
 def split_features(tX, X, tY, Y, counts) -> dict:
-    U = contrast_hy(tX, X, tY, Y, LAGS)
+    U = contrast_hy(tX, X, tY, Y, LAGS, TICK)
     k = int(np.argmax(U))
     f = {"theta_hat": argmax_lag(LAGS, U)}
     dX2 = np.diff(X) ** 2
     for q in QS:
         mask = top_bins(counts, q)
         keep = ends_in(tX, mask, B)
-        Ub = contrast_hy_split(tX, X, tY, Y, LAGS, keep)
+        Ub = contrast_hy_split(tX, X, tY, Y, LAGS, keep, TICK)
         f[f"obs_share_{q:g}"] = counts[mask].sum() / counts.sum()
         f[f"rv_share_{q:g}"] = dX2[keep].sum() / dX2.sum()
         f[f"u_share_{q:g}"] = Ub[k] / U[k]
@@ -43,27 +41,33 @@ def split_features(tX, X, tY, Y, counts) -> dict:
     return f
 
 
-def main():
-    t_start = time.time()
-    theta = float(pd.read_parquet(RESULTS / "windows_2026-11.parquet")["theta_hat"].median())
+def run_day(job):
+    """Rows of the windows of one day (d_i: index of the day in the period, for the seeds)."""
+    d_i, day, theta = job
     rows = []
-    for d_i, day in enumerate(period_days("2026-11")):
-        for h_i, (start, (tX, X), (tY, Y)) in enumerate(day_windows(day)):
-            if min(tX.size, tY.size) < MIN_OBS:
-                continue
-            counts = bin_counts(tX, tY, W, B)
-            runs = run_lengths(counts > 0) * B
-            row = {"start": start, "occupied": float(np.mean(counts > 0)),
-                   "run_median": float(np.median(runs)), "run_q90": float(np.quantile(runs, 0.9))}
-            row.update(split_features(tX, X, tY, Y, counts))
-            s1, s2 = (np.sqrt(realised_var(t, P, 60.0) / W) for t, P in ((tX, X), (tY, Y)))
-            rho = float(min(realised_corr(tX, X, tY, Y, 60.0), 0.99))
-            tx, x, ty, y = sum(simulate_pair(ModelParams(s1, s2, rho, theta, W), given(tX, tY),
-                                             seed=seed(88, d_i, h_i)), ())
-            row.update({f"sim_{k}": v for k, v in split_features(tx, x, ty, y, counts).items()})
-            row["sim_theta"] = theta
-            rows.append(row)
-        print(day, f"{time.time() - t_start:.0f} s", flush=True)
+    for h_i, (start, (tX, X), (tY, Y)) in enumerate(day_windows(day)):
+        if min(tX.size, tY.size) < MIN_OBS:
+            continue
+        counts = bin_counts(tX, tY, W, B)
+        runs = run_lengths(counts > 0) * B
+        row = {"start": start, "occupied": float(np.mean(counts > 0)),
+               "run_median": float(np.median(runs)), "run_q90": float(np.quantile(runs, 0.9))}
+        row.update(split_features(tX, X, tY, Y, counts))
+        s1, s2 = (np.sqrt(realised_var(t, P, 60.0) / W) for t, P in ((tX, X), (tY, Y)))
+        rho = float(min(realised_corr(tX, X, tY, Y, 60.0), 0.99))
+        tx, x, ty, y = sum(simulate_pair(ModelParams(s1, s2, rho, theta, W), given(tX, tY),
+                                         seed=seed(88, d_i, h_i)), ())
+        row.update({f"sim_{k}": v for k, v in split_features(tx, x, ty, y, counts).items()})
+        row["sim_theta"] = theta
+        rows.append(row)
+    print(day, flush=True)
+    return rows
+
+
+def main():
+    theta = float(pd.read_parquet(RESULTS / "windows_2026-11.parquet")["theta_hat"].median())
+    jobs = [(d_i, day, theta) for d_i, day in enumerate(period_days("2026-11"))]
+    rows = sum(pmap(run_day, jobs), [])
     pd.DataFrame(rows).to_parquet(RESULTS / "bursts.parquet")
 
 

@@ -73,23 +73,37 @@ def hayashi_yoshida(t_X, X, t_Y, Y) -> float:
     return float(dX[ok] @ (Y[b[ok]] - Y[a[ok] - 1]))
 
 
-def contrast_hy(t_X, X, t_Y, Y, lags) -> np.ndarray:
+def _on_clock(t_X, t_Y, lags, tick):
+    """Times and lags as float arrays; with a tick, as integer counts of tick (exact in float64)."""
+    as_f = lambda a: np.ascontiguousarray(a, dtype=float)
+    if tick is None:
+        return as_f(t_X), as_f(t_Y), as_f(lags)
+    return tuple(np.round(as_f(a) / tick) for a in (t_X, t_Y, lags))
+
+
+def contrast_hy(t_X, X, t_Y, Y, lags, tick=None) -> np.ndarray:
     """Shifted Hayashi-Yoshida contrast U_n(vartheta) for each candidate lag (Hoffmann et al. 2013).
 
     U_n(vartheta) = sum_{I, J} X(I) Y(J) 1{I and (J - vartheta) overlap}: the Y clock is moved back
     by vartheta. Its mean is maximal at vartheta = theta.
+
+    tick: resolution of the timestamps (e.g. 1e-6 for microseconds). Times and lags are then compared as
+    integer counts of tick, so that interval ends that touch after the shift are not counted as an
+    overlap. In float seconds, t_Y - vartheta can fall just below an equal t_X.
     """
+    t_X, t_Y, lags = _on_clock(t_X, t_Y, lags, tick)
     as_f = lambda a: np.ascontiguousarray(a, dtype=float)
-    return _contrast_hy(as_f(t_X), as_f(X), as_f(t_Y), as_f(Y), as_f(lags), np.ones(len(t_X) - 1, np.bool_))
+    return _contrast_hy(t_X, as_f(X), t_Y, as_f(Y), lags, np.ones(len(t_X) - 1, np.bool_))
 
 
-def contrast_hy_split(t_X, X, t_Y, Y, lags, keep) -> np.ndarray:
+def contrast_hy_split(t_X, X, t_Y, Y, lags, keep, tick=None) -> np.ndarray:
     """U_n(vartheta) restricted to the X intervals I_i with keep[i] True (one flag per X interval).
 
-    The parts for keep and ~keep add up to contrast_hy.
+    The parts for keep and ~keep add up to contrast_hy. tick as in contrast_hy.
     """
+    t_X, t_Y, lags = _on_clock(t_X, t_Y, lags, tick)
     as_f = lambda a: np.ascontiguousarray(a, dtype=float)
-    return _contrast_hy(as_f(t_X), as_f(X), as_f(t_Y), as_f(Y), as_f(lags), np.ascontiguousarray(keep, np.bool_))
+    return _contrast_hy(t_X, as_f(X), t_Y, as_f(Y), lags, np.ascontiguousarray(keep, np.bool_))
 
 
 @numba.njit(cache=True)
@@ -147,9 +161,10 @@ def _expected_contrast_hy(t_X, t_Y, theta, lags):
         out[k] = total
     return out
 
-def contrast_hy_bruteforce(t_X, X, t_Y, Y, lag) -> float:
-    """Double sum over all pairs (I, J); quadratic cost, used to check `contrast_hy`."""
-    t_Y = np.asarray(t_Y, float) - lag
+def contrast_hy_bruteforce(t_X, X, t_Y, Y, lag, tick=None) -> float:
+    """Double sum over all pairs (I, J); quadratic cost, used to check `contrast_hy`. tick as in contrast_hy."""
+    t_X, t_Y, lag = _on_clock(t_X, t_Y, lag, tick)
+    t_Y = t_Y - lag
     dX, dY = np.diff(X), np.diff(Y)
     total = 0.0
     for i in range(dX.size):

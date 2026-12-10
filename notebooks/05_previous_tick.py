@@ -18,6 +18,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+plt.rcParams.update({"savefig.bbox": "tight", "savefig.pad_inches": 0.02})
 ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
 FIG, RES = ROOT / "figures", ROOT / "results"
 FIG.mkdir(exist_ok=True)
@@ -42,7 +43,7 @@ out["staleness_ms"]
 # Mean over the 15 days, data against placebo, at three steps.
 
 # %%
-fig, ax = plt.subplots(1, 3, figsize=(12, 3.4))
+fig, ax = plt.subplots(1, 3, figsize=(9, 2.8))
 for a, d in zip(ax, (0.1, 1.0, 10.0)):
     j = np.array(P["lags"][str(d)])
     keep = np.abs(j) <= 5
@@ -85,7 +86,7 @@ for d in deltas:
     rows[d]["pred_placebo"] = float(np.mean(rho60 * dD / d))
     rows[d]["pred_data"] = float(np.mean(rho60 * (dD + theta_abs) / d))
 tab = pd.DataFrame(rows).T
-fig, ax = plt.subplots(1, 2, figsize=(10, 3.6))
+fig, ax = plt.subplots(1, 2, figsize=(8, 2.9))
 for src, c in (("d", "k"), ("p", "C0")):
     a = np.array([rows[d][f"_asym_{src}"] for d in deltas])
     ax[0].plot(deltas, a.mean(1), "o-", color=c, label="data" if src == "d" else r"placebo ($\theta=0$)")

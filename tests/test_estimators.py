@@ -170,3 +170,27 @@ def test_expected_contrast_matches_monte_carlo_on_fixed_times():
     mc = np.mean([contrast_hy(*sum(simulate_pair(p, given(tX, tY), seed=s), ()), lags) for s in range(3000)], axis=0)
     sd = np.std([contrast_hy(*sum(simulate_pair(p, given(tX, tY), seed=s), ()), lags) for s in range(300)], axis=0)
     assert np.all(np.abs(mc - 0.8 * expected_contrast_hy(tX, tY, 1.0, lags)) < 4 * sd / np.sqrt(3000) + 1e-9)
+
+
+def test_touching_intervals_after_shift_do_not_overlap():
+    # I = (9, 10] ms, J = (11, 12] ms, shift 1 ms: J - 1 ms = (10, 11] only touches I, so U = 0.
+    # In float seconds 0.011 - 0.001 < 0.010, which would count the pair.
+    tX, X, tY, Y = np.array([0.009, 0.010]), np.array([0.0, 1.0]), np.array([0.011, 0.012]), np.array([0.0, 1.0])
+    assert contrast_hy(tX, X, tY, Y, [0.001], tick=1e-6)[0] == 0.0
+    assert contrast_hy_bruteforce(tX, X, tY, Y, 0.001, tick=1e-6) == 0.0
+    assert contrast_hy(tX, X, tY, Y, [0.0015], tick=1e-6)[0] == 1.0     # (9.5, 10.5] overlaps I
+
+
+def test_contrast_on_microsecond_clock_equals_bruteforce():
+    rng = np.random.default_rng(5)
+    tX = np.unique(rng.integers(0, 2000, 300)) * 1e-3                  # millisecond timestamps, many ties
+    tY = np.unique(rng.integers(0, 2000, 200)) * 1e-3
+    X, Y = np.cumsum(rng.standard_normal(tX.size)), np.cumsum(rng.standard_normal(tY.size))
+    lags = np.arange(-20, 21) * 1e-3
+    U = contrast_hy(tX, X, tY, Y, lags, tick=1e-6)
+    tXi, tYi = np.round(tX * 1e3).astype(int), np.round(tY * 1e3).astype(int)
+    for lag, u in zip(lags, U):
+        k = int(round(lag * 1e3))
+        ref = sum(dx * dy for i, dx in enumerate(np.diff(X)) for j, dy in enumerate(np.diff(Y))
+                  if tXi[i] < tYi[j + 1] - k and tYi[j] - k < tXi[i + 1])      # integer arithmetic only
+        assert np.isclose(u, ref, atol=1e-9)

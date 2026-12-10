@@ -32,10 +32,10 @@ def max_lag(delta):
 
 
 def correlograms(tX, X, tY, Y):
-    """Correlogram for each Delta, previous-tick prices on the grid of the whole day."""
-    out = {}
+    """Correlogram for each Delta, previous-tick prices on a grid from the first time both are observed."""
+    out, t0 = {}, max(tX[0], tY[0])
     for d in DELTAS:
-        g = np.arange(0.0, DAY + d / 2, d)
+        g = np.arange(t0, DAY + d / 2, d)
         rX, rY = np.diff(previous_tick(tX, X, g)), np.diff(previous_tick(tY, Y, g))
         out[d] = cross_correlogram(rX, rY, max_lag(d))[1].tolist()
     return out
@@ -43,12 +43,13 @@ def correlograms(tX, X, tY, Y):
 
 def granger_hours(tX, X, tY, Y):
     """Wald statistics of spot->perp and perp->spot for each hour of the day and each step h."""
-    out = {}
+    out, t0 = {}, max(tX[0], tY[0])
     for h in GRANGER_H:
         rows = []
         for k in range(int(DAY // W)):
-            g = granger_both(returns_on_grid(tX, X, h, k * W, (k + 1) * W),
-                             returns_on_grid(tY, Y, h, k * W, (k + 1) * W), P_GRANGER)
+            a = max(k * W, t0)
+            g = granger_both(returns_on_grid(tX, X, h, a, (k + 1) * W),
+                             returns_on_grid(tY, Y, h, a, (k + 1) * W), P_GRANGER)
             rows.append([g["X->Y"]["wald"], g["Y->X"]["wald"]])
         out[h] = rows
     return out
@@ -69,7 +70,7 @@ def main():
         us0 = int(pd.Timestamp(day, tz="UTC").value // 1000)
         (tX, X), (tY, Y) = (window(obs[a], us0, us0 + int(DAY * 1e6)) for a in ("spot", "perp"))
         s1, s2 = (np.sqrt(realised_var(t, P, 60.0, 0.0, DAY) / DAY) for t, P in ((tX, X), (tY, Y)))
-        rho = float(min(realised_corr(tX, X, tY, Y, 60.0, 0.0, DAY), 0.99))
+        rho = float(min(realised_corr(tX, X, tY, Y, 60.0, t1=DAY), 0.99))
         (sx, x), (sy, y) = simulate_pair(ModelParams(s1, s2, rho, 0.0, DAY), given(tX, tY), seed=seed(77, k))
         out["days"][day.isoformat()] = {
             "data": correlograms(tX, X, tY, Y), "placebo": correlograms(sx, x, sy, y),

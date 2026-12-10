@@ -14,7 +14,7 @@ from _mc import RESULTS, seed  # sets thread variables before numpy loads
 import numpy as np
 import pandas as pd
 
-from leadlag.data import PERIODS, collapse, load_day, period_days, window
+from leadlag.data import PERIODS, TICK, collapse, load_day, period_days, window
 from leadlag.estimators import argmax_lag, contrast_hy, realised_corr, realised_var
 from leadlag.sim import ModelParams, given, simulate_pair
 
@@ -51,7 +51,7 @@ def main():
             prm = ModelParams(s1, s2, rho, theta, W)
             for k in range(PATHS):
                 tx, x, ty, y = sum(simulate_pair(prm, given(tX, tY), seed=seed(66, p_i, hour, k)), ())
-                U = contrast_hy(tx, x, ty, y, LAGS)
+                U = contrast_hy(tx, x, ty, y, LAGS, TICK)
                 th_hat.append(argmax_lag(LAGS, U))
                 peak.append(float(np.max(np.abs(U)) / np.sqrt(np.sum(np.diff(x) ** 2) * np.sum(np.diff(y) ** 2))))
         if not th_hat:

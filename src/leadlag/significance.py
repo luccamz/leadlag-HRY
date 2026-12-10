@@ -30,18 +30,18 @@ def circular_shift(t, P, tau: float, t0: float, t1: float):
     return np.concatenate(([t0], tt[o])), P[0] + np.concatenate(([0.0], np.cumsum(d[o])))
 
 
-def peak_pvalue(t_X, X, t_Y, Y, lags, t0, t1, min_shift: float = 60.0):
+def peak_pvalue(t_X, X, t_Y, Y, lags, t0, t1, min_shift: float = 60.0, tick=None):
     """P-value of max|U_n| under the null of no link, from all circular shifts of Y spaced min_shift apart.
 
     Returns (p_value, observed max|U|, array of shifted maxima). The smallest attainable p-value is
-    1 / (number of shifts + 1).
+    1 / (number of shifts + 1). tick as in `contrast_hy`.
     """
-    obs = np.max(np.abs(contrast_hy(t_X, X, t_Y, Y, lags)))
+    obs = np.max(np.abs(contrast_hy(t_X, X, t_Y, Y, lags, tick)))
     taus = np.arange(min_shift, (t1 - t0) - min_shift + 1e-9, min_shift)
     null = np.empty(taus.size)
     for k, tau in enumerate(taus):
         sY, Ys = circular_shift(t_Y, Y, tau, t0, t1)
-        null[k] = np.max(np.abs(contrast_hy(t_X, X, sY, Ys, lags)))
+        null[k] = np.max(np.abs(contrast_hy(t_X, X, sY, Ys, lags, tick)))
     return (1 + np.sum(null >= obs)) / (1 + null.size), obs, null
 
 
@@ -65,17 +65,17 @@ def lag_nonzero_windows(theta_hats, hac_lags: int | None = None):
             "pvalue_sign": float(sign_p), "n": n, "hac_lags": L}
 
 
-def lag_nonzero_bootstrap(t_X, X, t_Y, Y, lags, n_sim: int = 200, seed=0):
+def lag_nonzero_bootstrap(t_X, X, t_Y, Y, lags, n_sim: int = 200, seed=0, tick=None):
     """P-value of D = max|U| - |U(0)| under model (1) with theta = 0, simulated on the real timestamps.
 
     sigma1, sigma2 are calibrated by realised variance on the observation times and rho by
-    Hayashi-Yoshida. Requires 0 in `lags`.
+    Hayashi-Yoshida. Requires 0 in `lags`. tick as in `contrast_hy`.
     """
     lags = np.asarray(lags, float)
     i0 = int(np.argmin(np.abs(lags)))
 
     def stat(tx, x, ty, y):
-        U = np.abs(contrast_hy(tx, x, ty, y, lags))
+        U = np.abs(contrast_hy(tx, x, ty, y, lags, tick))
         return U.max() - U[i0]
 
     T = max(t_X[-1], t_Y[-1]) - min(t_X[0], t_Y[0])

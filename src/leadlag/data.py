@@ -15,6 +15,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw" / "binance"
 MARKETS = {"spot": "spot", "perp": "um"}
+TICK = 1e-6                            # resolution of the timestamps, in seconds
 
 
 def load_day(asset: str, day: dt.date, symbol: str = "BTCUSDT") -> pd.DataFrame:

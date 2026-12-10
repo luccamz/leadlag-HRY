@@ -22,13 +22,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from leadlag.data import collapse, load_day, window
+from leadlag.data import TICK, collapse, load_day, window
 from leadlag.estimators import (argmax_lag, contrast_hy, expected_contrast_hy, hayashi_yoshida, realised_corr,
                                 realised_var)
 from leadlag.grids import lag_grid
 from leadlag.significance import lag_nonzero_bootstrap, lag_nonzero_windows
 from leadlag.sim import ModelParams, given, simulate_pair
 
+plt.rcParams.update({"savefig.bbox": "tight", "savefig.pad_inches": 0.02})
 ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
 FIG, RES = ROOT / "figures", ROOT / "results"
 FIG.mkdir(exist_ok=True)
@@ -72,9 +73,9 @@ us0 = int(pd.Timestamp(day, tz="UTC").value // 1000)
 H_EX = 14
 t0, t1 = us0 + H_EX * 3_600_000_000, us0 + (H_EX + 1) * 3_600_000_000
 (tX, X), (tY, Y) = window(obs["spot"], t0, t1), window(obs["perp"], t0, t1)
-U = contrast_hy(tX, X, tY, Y, LAGS)
+U = contrast_hy(tX, X, tY, Y, LAGS, TICK)
 norm = np.sqrt(np.sum(np.diff(X) ** 2) * np.sum(np.diff(Y) ** 2))
-fig, ax = plt.subplots(1, 3, figsize=(13, 3.5))
+fig, ax = plt.subplots(1, 3, figsize=(9, 2.7))
 ax[0].plot(LAGS, U / norm)
 ax[0].set(xlabel=r"$\vartheta$ (s)", ylabel=r"$U(\vartheta)$ / $\sqrt{RV_X RV_Y}$", title="30 Nov, 14:00–15:00 UTC")
 m = np.abs(LAGS) <= 0.1
@@ -141,7 +142,7 @@ boot = {}
 for hh in (3, 14, 20):
     a, b_ = us0 + hh * 3_600_000_000, us0 + (hh + 1) * 3_600_000_000
     p, obs_stat, null = lag_nonzero_bootstrap(*window(obs["spot"], a, b_), *window(obs["perp"], a, b_), LAGS_B,
-                                              n_sim=99, seed=hh)
+                                              n_sim=99, seed=hh, tick=TICK)
     boot[f"30 Nov {hh:02d}:00"] = {"pvalue": float(p), "stat": float(obs_stat), "null_q95": float(np.percentile(null, 95))}
 out["bootstrap"] = boot
 boot
@@ -162,7 +163,7 @@ p_cal = ModelParams(s1, s2, rho_hat, th_ex, W)
 m = np.abs(LAGS) <= 0.1
 hE = np.array([0.001, 0.01, 0.1, 1.0, 10.0, 60.0])
 sims = [sum(simulate_pair(p_cal, given(tX, tY), seed=s), ()) for s in range(20)]
-Usim = np.array([contrast_hy(*z, LAGS[m]) for z in sims])
+Usim = np.array([contrast_hy(*z, LAGS[m], TICK) for z in sims])
 Esim = np.array([[realised_corr(*z, h) for h in hE] for z in sims])
 Ssim = np.array([[realised_var(z[0], z[1], h) / realised_var(z[0], z[1], 60.0) for h in hE] for z in sims])
 E = rho_hat * s1 * s2 * expected_contrast_hy(tX, tY, th_ex, LAGS[m])

@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from leadlag.data import collapse, load_day, window
+from leadlag.data import TICK, collapse, load_day, window
 from leadlag.estimators import argmax_lag, contrast_hy
 from leadlag.grids import lag_grid
 from leadlag.significance import lag_nonzero_windows
@@ -186,7 +186,7 @@ for hh in range(0, 24, 3):
     tY, Y = window(perp, t0, t1)
     for k, o in spot.items():
         tX, X = window(o, t0, t1)
-        U = contrast_hy(tX, X, tY, Y, LAGS)
+        U = contrast_hy(tX, X, tY, Y, LAGS, TICK)
         res[k].append((1e3 * argmax_lag(LAGS, U), np.abs(U).max() / np.sqrt(np.sum(np.diff(X) ** 2) * np.sum(np.diff(Y) ** 2))))
 out["timestamp_resolution"] = {k: {"theta_ms_median": float(np.median([r[0] for r in v])),
                                    "peak_median": float(np.median([r[1] for r in v]))} for k, v in res.items()}

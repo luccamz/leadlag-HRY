@@ -16,7 +16,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy import stats
+from scipy import integrate, stats
 
 from leadlag.estimators import (argmax_lag, contrast_hy, contrast_sync, hayashi_yoshida, interpolate_lag,
                                 realised_corr, realised_cov, realised_var)
@@ -24,6 +24,7 @@ from leadlag.granger import cross_correlogram, granger_both, returns_on_grid
 from leadlag.grids import uniform_lag_grid
 from leadlag.sim import ModelParams, daily_vol_to_sigma, poisson, regular, simulate_pair
 
+plt.rcParams.update({"savefig.bbox": "tight", "savefig.pad_inches": 0.02})
 ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
 FIG, RES = ROOT / "figures", ROOT / "results"
 FIG.mkdir(exist_ok=True)
@@ -104,7 +105,7 @@ for s in range(R2):
             hy[s] = hayashi_yoshida(tX, X, tY, Y) / np.sqrt(np.sum(np.diff(X) ** 2) * np.sum(np.diff(Y) ** 2))
 c_pt = 1 / LAM1 + 1 / LAM2 - 2 / (LAM1 + LAM2)
 
-fig, ax = plt.subplots(figsize=(7, 4))
+fig, ax = plt.subplots(figsize=(5.4, 3.2))
 lo, hi = np.percentile(hy / RHO, [10, 90])
 ax.axhspan(lo, hi, color="0.85", label="Hayashi–Yoshida (Poisson times): 10–90 %")
 labels = {"sync": "synchronous, no lag", "sync_lag": r"synchronous, lag $\theta$ = 2 s",
@@ -140,7 +141,7 @@ for s in range(R3):
     (tX, X), (tY, Y) = simulate_pair(p_ref, regular(N0), seed=3000 + s)
     Us[s] = contrast_sync(np.diff(X), np.diff(Y), ks)
     Uh[s] = contrast_hy(*sum(simulate_pair(p_ref, poisson(LAM1, LAM2), seed=3100 + s), ()), lags_hy)
-fig, ax = plt.subplots(figsize=(7, 3.8))
+fig, ax = plt.subplots(figsize=(5.4, 3.0))
 b = band(Us / scale)
 ax.errorbar(ks * D0, b[1], yerr=[b[1] - b[0], b[2] - b[1]], fmt="o", ms=3, label=r"synchronous, $\Delta$ = 0.25 s")
 ax.plot(ks * D0, np.clip(1 - np.abs(ks * D0 - THETA) / D0, 0, None), "k--", lw=1, label="hat function")
@@ -155,7 +156,10 @@ fig.savefig(FIG / "02_E3_fig2a_contrasts.pdf")
 # %% [markdown]
 # ### Exact recovery (from `scripts/run_E3.py`)
 # Left: $P(\hat\theta_n = \theta)$ against $n$ for each $\rho$, with 95 % Wilson intervals; $s_n = |\rho|\sqrt n$
-# governs recovery. Middle: off-grid lag $\theta = (k_0 + u)\Delta$, $\Delta = 1$ s: $P(\hat\theta = (k_0+1)\Delta)$
+# governs recovery. Dashed: Gaussian approximation. In units of $\sigma_1\sigma_2\sqrt{T\Delta_n}$, $U_n(\theta)$ is
+# about $N(s_n, 1 + \rho^2)$ and the $2K_n$ other values are about $N(0, 1)$, independent up to a correlation $\rho^2$,
+# so $P(\hat\theta_n = \theta) \approx \int \varphi(z)\,(2\Phi(s_n + \sqrt{1+\rho^2} z) - 1)^{2K_n} dz$.
+# Middle, dashed: comparison of the two neighbours alone, $\Phi(s_n(2u-1) / \sqrt{2 + \rho^2(1 - 6u + 6u^2)})$. Middle: off-grid lag $\theta = (k_0 + u)\Delta$, $\Delta = 1$ s: $P(\hat\theta = (k_0+1)\Delta)$
 # against $u$. Right: errors $(\hat\theta - \theta)/\Delta$ and $(\tilde\theta - \theta)/\Delta$ pooled over $u$.
 # The interpolated estimator divides by $U(k) + U(k+1)$, which is close to zero when the signal is weak, so we
 # report the median absolute error beside the root mean square error.
@@ -171,26 +175,46 @@ def wilson(p, n, z=1.96):
     return c - w, c + w
 
 
+def p_exact(s, K, rho):
+    """Gaussian approximation of P(theta_hat = theta): U(theta) beats the 2K other candidates in absolute value."""
+    f = lambda z: stats.norm.pdf(z) * (2 * stats.norm.cdf(abs(s + np.sqrt(1 + rho**2) * z)) - 1) ** (2 * K)
+    return integrate.quad(f, -12, 12, limit=200)[0]
+
+
+def p_upper(s, u, rho):
+    """P(U((k0 + 1) Delta) > U(k0 Delta)) for theta = (k0 + u) Delta, Gaussian approximation."""
+    return stats.norm.cdf(s * (2 * u - 1) / np.sqrt(2 + rho**2 * (1 - 6 * u + 6 * u**2)))
+
+
+A3, T3 = E3["params"]["A"], E3["params"]["T"]
 rec = np.array(E3["recovery"])
-fig, ax = plt.subplots(1, 3, figsize=(13, 3.6))
+pred = np.array([[p_exact(r * np.sqrt(n), round(A3 * n / T3), r) for r in rhos] for n in ns])
+n_fine = np.geomspace(ns[0], ns[-1], 60)
+fig, ax = plt.subplots(1, 3, figsize=(9, 2.8))
 for j, rho in enumerate(rhos):
     lo, hi = wilson(rec[:, j], P3)
-    ax[0].errorbar(ns, rec[:, j], yerr=np.clip([rec[:, j] - lo, hi - rec[:, j]], 0, None), fmt="o-", ms=3, label=rf"$\rho$ = {rho}")
+    ax[0].errorbar(ns, rec[:, j], yerr=np.clip([rec[:, j] - lo, hi - rec[:, j]], 0, None), fmt="o", ms=3, color=f"C{j}",
+                   label=rf"$\rho$ = {rho}")
+    ax[0].plot(n_fine, [p_exact(rho * np.sqrt(n), A3 * n / T3, rho) for n in n_fine], "--", lw=1, color=f"C{j}")
 ax[0].set(xscale="log", xlabel="n", ylabel=r"$P(\hat\theta_n = \theta)$")
 ax[0].set_xticks(ns, [f"{n:,}" for n in ns], fontsize=7)
 ax[0].minorticks_off()
 ax[0].legend(fontsize=8)
 us = np.array(E3["params"]["u"])
 pu = np.array(E3["offgrid"]["p_upper"])
+u_fine = np.linspace(0, 1, 101)
+s_off = np.array(E3["params"]["rho_offgrid"]) * np.sqrt(E3["params"]["n_offgrid"])
 for j, rho in enumerate(E3["params"]["rho_offgrid"]):
-    ax[1].plot(us, pu[j], "o-", ms=3, label=rf"$\rho$ = {rho}")
+    ax[1].plot(us, pu[j], "o", ms=3, color=f"C{j}", label=rf"$\rho$ = {rho}")
+    ax[1].plot(u_fine, p_upper(s_off[j], u_fine, rho), "--", lw=1, color=f"C{j}")
 ax[1].set(xlabel="u", ylabel=r"$P(\hat\theta = (k_0+1)\Delta)$")
 ax[1].legend(fontsize=8)
 eh, et = np.array(E3["offgrid"]["err_hat"]), np.array(E3["offgrid"]["err_tilde"])
 bins = np.linspace(-1, 1, 41)
-ax[2].hist(eh[1].ravel(), bins=bins, alpha=0.5, density=True, label=r"$\hat\theta$, $\rho$ = 0.6")
-ax[2].hist(et[1].ravel(), bins=bins, alpha=0.5, density=True, label=r"$\tilde\theta$, $\rho$ = 0.6")
-ax[2].hist(et[0].ravel(), bins=bins, histtype="step", density=True, label=r"$\tilde\theta$, $\rho$ = 0.1")
+r_lo, r_hi = E3["params"]["rho_offgrid"]
+ax[2].hist(eh[1].ravel(), bins=bins, alpha=0.5, density=True, label=rf"$\hat\theta$, $\rho$ = {r_hi}")
+ax[2].hist(et[1].ravel(), bins=bins, alpha=0.5, density=True, label=rf"$\tilde\theta$, $\rho$ = {r_hi}")
+ax[2].hist(et[0].ravel(), bins=bins, histtype="step", density=True, label=rf"$\tilde\theta$, $\rho$ = {r_lo}")
 ax[2].set(xlabel=r"error / $\Delta$")
 ax[2].legend(fontsize=8)
 fig.tight_layout()
@@ -200,7 +224,15 @@ out["E3"] = {"recovery": E3["recovery"], "s_n": (np.outer(np.sqrt(ns), rhos)).to
              "rmse_hat": np.sqrt((eh**2).mean(axis=(1, 2))).tolist(),
              "rmse_tilde": np.sqrt((et**2).mean(axis=(1, 2))).tolist(),
              "mae_hat": np.median(np.abs(eh), axis=(1, 2)).tolist(),
-             "mae_tilde": np.median(np.abs(et), axis=(1, 2)).tolist()}
+             "mae_tilde": np.median(np.abs(et), axis=(1, 2)).tolist(),
+             "pred_recovery": pred.tolist(), "pred_maxdiff": float(np.abs(pred - rec).max()),
+             "pred_p_upper": [p_upper(s_off[j], us, r).tolist() for j, r in enumerate(E3["params"]["rho_offgrid"])],
+             "s_offgrid": s_off.tolist(),
+             "outside_share": np.mean((np.abs(eh + us[None, :, None]) > 1e-9)
+                                      & (np.abs(eh - (1 - us[None, :, None])) > 1e-9), axis=2).tolist(),
+             "rmse_hat_rounding": float(np.sqrt(np.mean(np.minimum(us, 1 - us) ** 2))),
+             "pred_rmse_tilde": (np.sqrt(np.mean((1 - us) ** 2 + us**2 - 2 * np.array(E3["params"]["rho_offgrid"])[:, None] ** 2
+                                                * us**2 * (1 - us) ** 2, axis=1)) / s_off).tolist()}
 {k: np.round(out["E3"][k], 3).tolist() for k in ("recovery", "rmse_hat", "rmse_tilde", "mae_hat", "mae_tilde")}
 
 # %% [markdown]
@@ -234,7 +266,7 @@ for lab, f in shapes.items():
     c = np.sum(s_star[ok] * f[ok]) / np.sum(f[ok] ** 2)
     fits[lab] = (c, float(np.sum((s_star[ok] - c * f[ok]) ** 2)))
 
-fig, ax = plt.subplots(1, 2, figsize=(11, 3.8))
+fig, ax = plt.subplots(1, 2, figsize=(8.5, 3.0))
 im = ax[0].pcolormesh(np.arange(n4.size + 1) - 0.5, np.r_[g4 - 0.025, g4[-1] + 0.025], r4.T, cmap="viridis",
                       vmin=0, vmax=1)
 ax[0].set_xticks(range(n4.size), [f"{n:,}" for n in n4], rotation=45, fontsize=7)
@@ -287,7 +319,7 @@ def power_theory(h, p=P_G, alpha=0.05):
     return stats.ncx2.sf(stats.chi2.ppf(1 - alpha, p), p, lam) if lam > 0 else alpha
 
 
-fig, ax = plt.subplots(1, 2, figsize=(12, 3.8))
+fig, ax = plt.subplots(1, 2, figsize=(9, 2.9))
 for (k, v), st in zip(pw.items(), ["C0o-", "C0s:", "C1o-", "C1s:"]):
     ax[0].plot(H, v.mean(0), st, ms=3, label=k)
 ax[0].plot(H, [power_theory(h) for h in H], "k--", lw=1, label="theory X->Y (sync, no own lags)")
@@ -326,7 +358,7 @@ p6 = E6["params"]
 xlabels = {"noise": r"noise $\sigma_\varepsilon$ / per-observation sd", "volvol": "stationary sd of v",
            "lam2": r"$\lambda_2$ ($\lambda_1$ = 1)"}
 summary = {}
-fig, ax = plt.subplots(3, 3, figsize=(13, 9), sharex="col")
+fig, ax = plt.subplots(3, 3, figsize=(9, 6.4), sharex="col")
 for r_i, rho in enumerate(p6["rho"]):
     summary[str(rho)] = {}
     for c, (factor, levels) in enumerate(p6["settings"].items()):

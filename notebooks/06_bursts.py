@@ -21,6 +21,7 @@ import pandas as pd
 from leadlag.bursts import bin_counts
 from leadlag.data import day_windows
 
+plt.rcParams.update({"savefig.bbox": "tight", "savefig.pad_inches": 0.02})
 ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
 FIG, RES = ROOT / "figures", ROOT / "results"
 FIG.mkdir(exist_ok=True)
@@ -68,7 +69,7 @@ for start, (tX, X), (tY, Y) in day_windows(day):
 c = bin_counts(tX, tY, 3600.0, 0.01)
 i0 = 1800 * 100
 
-fig, ax = plt.subplots(1, 3, figsize=(13, 3.4))
+fig, ax = plt.subplots(1, 3, figsize=(9, 2.7))
 ax[0].bar(np.arange(200) * 10, c[i0:i0 + 200], width=10, color="k")
 ax[0].set(xlabel="time (ms)", ylabel="observations per 10 ms", title="30 Nov 14:30 UTC, 2 s")
 x = np.arange(len(QS))
@@ -76,9 +77,9 @@ for j, (key, lab) in enumerate((("time", "time"), ("obs", "observations"), ("rv"
                                 ("u", "contrast at peak"))):
     ax[1].bar(x + (j - 1.5) * 0.2, [tab[(q, "data")][key] for q in QS], 0.2, label=lab, color=f"C{j}")
 ax[1].plot(x + 0.3, [tab[(q, "model")]["u"] for q in QS], "kD", ms=5, label="contrast, model")
-ax[1].set(xticks=x, xticklabels=[f"top {q:.0%}" for q in QS], ylim=(0, 1), ylabel="share in burst bins",
-          title="share held by burst bins")
-ax[1].legend(fontsize=7)
+ax[1].set(xticks=x, xticklabels=[f"top {q:.0%}" for q in QS], ylim=(0, 1.32), yticks=np.linspace(0, 1, 6),
+          ylabel="share in burst bins", title="share held by burst bins")
+ax[1].legend(fontsize=6, ncol=2, loc="upper left")
 for j, (part, col) in enumerate((("burst", "C3"), ("rest", "C0"))):
     for src, mk in (("", "o"), ("sim_", "s")):
         v = 1e3 * np.array([df[f"{src}theta_{part}_{q:g}"].quantile([0.25, 0.5, 0.75]).values for q in QS])
@@ -89,7 +90,8 @@ ax[2].axhline(0, color="grey", lw=0.5)
 ax[2].axhline(out["theta_all_ms"], color="k", ls=":", lw=1, label="all, data")
 ax[2].set(xticks=x, xticklabels=[f"top {q:.0%}" for q in QS], ylabel=r"$\hat\theta$ (ms), median and IQR",
           title="lag of each part")
-ax[2].legend(fontsize=7)
+ax[2].set_ylim(bottom=ax[2].get_ylim()[0] - 18)
+ax[2].legend(fontsize=6, ncol=3, loc="lower center")
 fig.tight_layout()
 fig.savefig(FIG / "06_bursts.pdf")
 (RES / "06_bursts.json").write_text(json.dumps(out, indent=1))

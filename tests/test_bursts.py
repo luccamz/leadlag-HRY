@@ -29,3 +29,9 @@ def test_split_contrast_adds_up():
     full = contrast_hy(tX, X, tY, Y, lags)
     parts = contrast_hy_split(tX, X, tY, Y, lags, keep) + contrast_hy_split(tX, X, tY, Y, lags, ~keep)
     assert np.allclose(parts, full, rtol=1e-12, atol=1e-18)
+
+
+def test_times_on_bin_edges():
+    t = np.arange(0, 100) * 1e-3                                        # 0, 1, ..., 99 ms
+    assert bin_counts(t, t[:0], T=0.1, b=0.01).tolist() == [10] * 10
+    assert ends_in(np.array([0.0, 0.03]), np.array([False, False, False, True]), 0.01).tolist() == [True]
